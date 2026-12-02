@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, RotateCcw, Box, Loader2, Layers } from 'lucide-react';
+import { ChevronDown, ChevronRight, RotateCcw, Box, Loader2, Layers, Plus } from 'lucide-react';
 import { useLiveData } from './live-data';
 import { PaginationBar } from '@/components/ui/pagination-bar';
+import { ComposeDeploy } from '@/components/dashboard/compose-deploy';
 
 const PAGE_SIZE = 5;
 
@@ -107,6 +108,7 @@ export function ComposeView({ onSelectContainer }: { onSelectContainer: (id: str
 	const [data, setData] = useState<StacksData | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [page, setPage] = useState(1);
+	const [showDeploy, setShowDeploy] = useState(false);
 
 	const load = async () => {
 		setLoading(true);
@@ -141,8 +143,15 @@ export function ComposeView({ onSelectContainer }: { onSelectContainer: (id: str
 						{data.groups.length} stack{data.groups.length !== 1 ? 's' : ''} · {data.standalone.length} standalone container{data.standalone.length !== 1 ? 's' : ''}
 					</p>
 				</div>
-				<button className="button" onClick={load}><RotateCcw size={13} /> Refresh</button>
+				<div style={{ display: 'flex', gap: 8 }}>
+					<button className="button primary" onClick={() => setShowDeploy(d => !d)}>
+						<Plus size={13} /> {showDeploy ? 'Hide deploy' : 'Deploy stack'}
+					</button>
+					<button className="button" onClick={load}><RotateCcw size={13} /> Refresh</button>
+				</div>
 			</div>
+
+			{showDeploy && <ComposeDeploy hostId={activeHostId} />}
 
 			{data.groups.map(g => (
 				<StackCard key={g.project} group={g} onSelect={onSelectContainer} hostId={activeHostId} />

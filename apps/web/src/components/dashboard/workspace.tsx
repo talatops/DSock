@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
 	Box, Server, Layers, HardDrive, Terminal as TerminalIcon, Bell,
 	LayoutDashboard, Settings, CircleHelp, ChevronsUpDown,
-	ArrowUpRight, Download, Menu, ChevronRight, X,
+		ArrowUpRight, Plus, Download, Menu, ChevronRight, X,
 	GitBranch, Clock, LogOut, Database,
 } from 'lucide-react';
 import { Metrics } from '@/components/dashboard/metrics';
@@ -18,6 +18,7 @@ import { DiskView } from '@/components/dashboard/disk-view';
 import { SchedulerView } from '@/components/dashboard/scheduler-view';
 import { HostManager } from '@/components/dashboard/host-manager';
 import { ContainerTerminal } from '@/components/dashboard/terminal';
+import { ContainerCreateModal } from '@/components/dashboard/container-create';
 import { LiveDataProvider, useLiveData, useLiveActions } from '@/components/dashboard/live-data';
 import { navItems } from '@/data/monitor';
 
@@ -74,8 +75,10 @@ function WorkspaceInner() {
 	const [menu, setMenu] = useState(false);
 	const [detailId, setDetailId] = useState<string | null>(null);
 	const [terminal, setTerminal] = useState<{ containerId: string; containerName: string } | null>(null);
+	const [showCreate, setShowCreate] = useState(false);
 
 	const { containers, alerts, thresholdAlerts, connected, activeHostId, activeHostLabel } = useLiveData();
+	const data = useLiveData();
 	const { setActiveHostId, dismissThresholdAlert } = useLiveActions();
 
 	// Reset detail view when host changes
@@ -182,6 +185,11 @@ function WorkspaceInner() {
 								</div>
 								{!['Settings', 'Schedules', 'Disk'].includes(view) && (
 									<div className="heading-actions">
+										{view === 'Containers' && (
+											<button className="button primary" onClick={() => setShowCreate(true)}>
+												<Plus size={15} /> New container
+											</button>
+										)}
 										<button className="button" onClick={exportData}><Download size={15} /> Export</button>
 									</div>
 								)}
@@ -207,7 +215,10 @@ function WorkspaceInner() {
 
 					<footer>
 						<span><Layers size={13} />harbor · Infrastructure, understood.</span>
-						<span>Live · {activeHostLabel} · 1s refresh</span>
+						<span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+							<span style={{ width: 6, height: 6, borderRadius: '50%', background: data.transport === 'ws' ? '#4a9860' : data.transport === 'http' ? '#c0a040' : '#8b9486', display: 'inline-block' }} />
+							Live · {activeHostLabel} · {data.transport === 'ws' ? 'WebSocket push' : data.transport === 'http' ? 'HTTP polling' : 'connecting'}
+						</span>
 					</footer>
 				</main>
 			</div>
@@ -219,6 +230,15 @@ function WorkspaceInner() {
 					containerName={terminal.containerName}
 					hostId={activeHostId}
 					onClose={closeTerminal}
+				/>
+			)}
+
+			{/* Container creation wizard */}
+			{showCreate && (
+				<ContainerCreateModal
+					hostId={activeHostId}
+					onClose={() => setShowCreate(false)}
+					onCreated={() => { /* live data polls — nothing else needed */ }}
 				/>
 			)}
 		</div>

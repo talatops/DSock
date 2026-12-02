@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
 	ArrowLeft, Play, Square, RotateCcw, Trash2,
 	Loader2, Terminal as TerminalIcon, Network, HardDrive, Server, AlertTriangle,
+	SlidersHorizontal, Save, CheckCircle,
 } from 'lucide-react';
 
 type InspectData = {
@@ -9,7 +10,7 @@ type InspectData = {
 	Name: string;
 	State: { Status: string; Running: boolean; StartedAt: string; FinishedAt: string };
 	Config: { Image: string; Env: string[] | null; Labels: Record<string, string> };
-	HostConfig: { RestartPolicy: { Name: string }; NetworkMode: string; PortBindings?: Record<string, { HostIp: string; HostPort: string }[]> };
+	HostConfig: { RestartPolicy: { Name: string }; NetworkMode: string; PortBindings?: Record<string, { HostIp: string; HostPort: string }[]>; Memory?: number; CpuQuota?: number; CpuPeriod?: number; CpuShares?: number };
 	NetworkSettings: { Networks: Record<string, { IPAddress: string; Gateway: string }> };
 	Mounts: { Type: string; Source: string; Destination: string; Mode: string }[];
 	Created: string;
@@ -110,6 +111,117 @@ function LiveLogViewer({ containerId, hostId }: { containerId: string; hostId: s
 				<div ref={bottomRef} />
 			</div>
 		</div>
+	);
+}
+
+// ─── Resource limits ──────────────────────────────────────────────────────────
+
+const CPU_PERIOD = 100000; // 100ms in µs — Docker's default period
+
+function ResourceLimitsPanel({ containerId, hostId, data, onUpdated }: {
+	containerId: string;
+	hostId: string;
+	data: InspectData;
+	onUpdated: () => void;
+}) {
+	const memoryLimitMb = Math.round((data.HostConfig?.Memory ?? 0) / 1024 / 1024);
+	const cpuQuota = data.HostConfig?.CpuQuota ?? 0;
+	const cpuPeriod = data.HostConfig?.CpuPeriod ?? CPU_PERIOD;
+	const cpuPercent = cpuPeriod > 0 ? Math.round((cpuQuota / cpuPeriod) * 100) : 0;
+
+	const [memInput, setMemInput] = useState<number>(memoryLimitMb);
+	const [cpuInput, setCpuInput] = useState<number>(cpuPercent);
+	const [applying, setApplying] = useState(false);
+	const [msg, setMsg] = useState('');
+	const [msgOk, setMsgOk] = useState(true);
+
+	// Re-sync inputs when fresh inspect data arrives
+	const syncKey = `${memoryLimitMb}:${cpuPercent}:${containerId}`;
+	const [lastSync, setLastSync] = useState(syncKey);
+	useEffect(() => {
+		if (syncKey !== lastSync) {
+			setLastSync(syncKey);
+			setMemInput(memoryLimitMb);
+			setCpuInput(cpuPercent);
+			setMsg(''); 
+		}
+	}, [syncKey, lastSync, memoryLimitMb, cpuPercent]);
+
+	const apply = async () => {
+		setApplying(true); setMsg('');
+		try {
+			const memoryBytes = memInput > 0 ? Math.round(memInput * 1024 * 1024) : 0;
+			const cpuQuotaMicros = cpuInput > 0 ? Math.round((cpuInput / 100) * CPU_PERIOD) : 0;
+			const res = await post('/api/resource-limits', { id: containerId, hostId, memory: memoryBytes, cpuQuota: cpuQuotaMicros });
+			if (res.ok) {
+				setMsgOk(true);
+				setMsg('Limits applied. Reloading…');
+				onUpdated();
+			} else {
+				setMsgOk(false);
+				setMsg(`Error: ${res.error ?? 'update failed'}`);
+			}
+		} catch {
+			setMsgOk(false);
+			setMsg('Network error.');
+		} finally {
+			setApplying(false);
+		}
+	};
+
+	const inp: React.CSSProperties = {
+		padding: '7px 10px', background: '#fff', border: '1px solid #dce2d8',
+		borderRadius: 5, color: '#3a4a38', fontSize: 13, outline: 'none', width: '100%',
+	};
+	const lbl: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 5 };
+	const eye: React.CSSProperties = { fontSize: 10, letterSpacing: '1.2px', fontWeight: 700, color: '#7a8974', textTransform: 'uppercase' };
+
+	return (
+		<section className="panel" style={{ marginBottom: 16 }}>
+			<div className="panel-heading">
+				<div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+					<span style={{ width: 36, height: 36, background: '#f2f5ed', border: '1px solid #e4ead8', borderRadius: 7, display: 'grid', placeItems: 'center', color: '#6a8560' }}>
+						<SlidersHorizontal size={16} />
+					</span>
+					<div>
+						<h2 style={{ margin: 0 }}>Resource limits</h2>
+						<p style={{ fontSize: 11, color: '#8b9486', margin: '3px 0 0' }}>
+							Current — memory: <strong>{memoryLimitMb > 0 ? `${memoryLimitMb} MB` : 'unlimited'}</strong> · CPU: <strong>{cpuPercent > 0 ? `${cpuPercent}% of one core` : 'unlimited'}</strong>
+						</p>
+					</div>
+				</div>
+			</div>
+			<div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '4px 20px 20px' }}>
+				<div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+					<label style={lbl}>
+						<span style={eye}>Memory limit (MB)</span>
+						<input type="number" min={0} value={memInput} onChange={e => setMemInput(Number(e.target.value))} style={inp} />
+						<span style={{ fontSize: 11, color: '#a0aa96' }}>0 = unlimited · currently {memoryLimitMb > 0 ? `${memoryLimitMb} MB` : 'unlimited'}</span>
+					</label>
+					<label style={lbl}>
+						<span style={eye}>CPU limit (% of one core)</span>
+						<input type="number" min={0} max={800} value={cpuInput} onChange={e => setCpuInput(Number(e.target.value))} style={inp} />
+						<span style={{ fontSize: 11, color: '#a0aa96' }}>0 = unlimited · up to 800% on multi-core hosts · currently {cpuPercent > 0 ? `${cpuPercent}%` : 'unlimited'}</span>
+					</label>
+				</div>
+				<div style={{ background: '#f5f8f0', border: '1px solid #e0e8d8', borderRadius: 6, padding: '10px 14px', fontSize: 11, color: '#657362', lineHeight: 1.7 }}>
+					Applied via <code>docker update</code> on the running container — no recreation needed.
+					Quota: <code>{cpuInput > 0 ? `${Math.round((cpuInput / 100) * CPU_PERIOD)}µs / ${CPU_PERIOD}µs period` : 'unlimited'}</code> ·
+					Memory: <code>{memInput > 0 ? `${(memInput / 1024).toFixed(1)} GB` : 'unlimited'}</code>.
+				</div>
+				<div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+					<button className="button primary" disabled={applying} onClick={apply}>
+						{applying ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+						{applying ? 'Applying…' : 'Apply limits'}
+					</button>
+					{msg && (
+						<span style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6, color: msgOk ? '#4a7a56' : '#a05030' }}>
+							{msgOk ? <CheckCircle size={13} /> : <AlertTriangle size={13} />}{msg}
+						</span>
+					)}
+				</div>
+			</div>
+		</section>
 	);
 }
 
@@ -232,6 +344,16 @@ export function ContainerDetail({ containerId, onBack, hostId, onOpenTerminal }:
 					</article>
 				))}
 			</div>
+
+			{/* Resource limits */}
+			{data && (
+				<ResourceLimitsPanel
+					containerId={containerId}
+					hostId={hostId}
+					data={data}
+					onUpdated={load}
+				/>
+			)}
 
 			{/* Ports + Networks */}
 			<div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>

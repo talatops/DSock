@@ -12,6 +12,7 @@ export default [
 	route('api/system', 'routes/api.system.ts'),
 	route('api/containers', 'routes/api.containers.ts'),
 	route('api/container-action', 'routes/api.container-action.ts'),
+	route('api/container-create', 'routes/api.container-create.ts'),
 	route('api/container-inspect', 'routes/api.container-inspect.ts'),
 	route('api/volumes', 'routes/api.volumes.ts'),
 	route('api/networks', 'routes/api.networks.ts'),
@@ -33,6 +34,9 @@ export default [
 	route('api/email-test', 'routes/api.email-test.ts'),
 	// streaming
 	route('api/logs-stream', 'routes/api.logs-stream.ts'),
+	route('api/image-pull', 'routes/api.image-pull.ts'),
+	route('api/volume-files', 'routes/api.volume-files.ts'),
+	route('api/compose-deploy', 'routes/api.compose-deploy.ts'),
 	// catch-all
 	route('api/*', 'routes/api.$.ts'),
 ] satisfies RouteConfig;
