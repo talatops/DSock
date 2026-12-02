@@ -1,21 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
-	Box,
-	Server,
-	Layers,
-	HardDrive,
-	Terminal,
-	Bell,
-	LayoutDashboard,
-	Settings,
-	CircleHelp,
-	ChevronsUpDown,
-	ArrowUpRight,
-	Download,
-	Menu,
-	ChevronRight,
-	X,
-	GitBranch,
+	Box, Server, Layers, HardDrive, Terminal, Bell,
+	LayoutDashboard, Settings, CircleHelp, ChevronsUpDown,
+	ArrowUpRight, Download, Menu, ChevronRight, X,
+	GitBranch, Clock, LogOut, Database,
 } from 'lucide-react';
 import { Metrics } from '@/components/dashboard/metrics';
 import { History } from '@/components/dashboard/history';
@@ -26,10 +14,58 @@ import { SystemStatus } from '@/components/dashboard/system-status';
 import { ContainerDetail } from '@/components/dashboard/container-detail';
 import { ComposeView } from '@/components/dashboard/compose-view';
 import { ThresholdSettings } from '@/components/dashboard/threshold-settings';
-import { LiveDataProvider, useLiveData } from '@/components/dashboard/live-data';
+import { DiskView } from '@/components/dashboard/disk-view';
+import { SchedulerView } from '@/components/dashboard/scheduler-view';
+import { HostManager } from '@/components/dashboard/host-manager';
+import { LiveDataProvider, useLiveData, useLiveActions } from '@/components/dashboard/live-data';
 import { navItems } from '@/data/monitor';
 
-const icons = [LayoutDashboard, Box, GitBranch, Server, Layers, HardDrive, Terminal, Bell, Settings];
+const icons = [
+	LayoutDashboard, Box, GitBranch, Server,
+	Layers, HardDrive, Terminal, Database,
+	Bell, Clock, Settings,
+];
+
+type HostConfig = { id: string; label: string };
+
+function HostSwitcher() {
+	const { activeHostId } = useLiveData();
+	const { setActiveHostId } = useLiveActions();
+	const [hosts, setHosts] = useState<HostConfig[]>([{ id: 'local', label: 'Local' }]);
+	const [open, setOpen] = useState(false);
+
+	useEffect(() => {
+		fetch('/api/hosts').then(r => r.json()).then(d => { if (d.hosts?.length) setHosts(d.hosts); }).catch(() => {});
+	}, []);
+
+	const active = hosts.find(h => h.id === activeHostId) ?? hosts[0];
+
+	return (
+		<div style={{ position: 'relative', marginBottom: 20 }}>
+			<button
+				onClick={() => setOpen(o => !o)}
+				style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid #3b4c40', borderRadius: 7, padding: '10px 11px', textAlign: 'left', width: '100%', background: 'none', color: '#b7c6bb' }}
+			>
+				<Server size={16} color="#7dcf9e" />
+				<span>
+					<strong style={{ display: 'block', color: '#e4ece5', fontSize: 12 }}>{active?.label ?? activeHostId}</strong>
+					<small style={{ fontSize: 9, color: '#98aa9f' }}>Active host</small>
+				</span>
+				<ChevronsUpDown size={14} style={{ marginLeft: 'auto' }} />
+			</button>
+			{open && (
+				<div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#1e3028', border: '1px solid #3b4c40', borderRadius: 7, zIndex: 30, marginTop: 4, overflow: 'hidden' }}>
+					{hosts.map(h => (
+						<button key={h.id} onClick={() => { setActiveHostId(h.id); setOpen(false); }}
+							style={{ display: 'block', width: '100%', padding: '10px 14px', textAlign: 'left', background: h.id === activeHostId ? '#2c4234' : 'none', color: h.id === activeHostId ? '#a5d6b0' : '#b7c6bb', fontSize: 12, border: 'none', cursor: 'pointer' }}>
+							{h.label}
+						</button>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}
 
 function WorkspaceInner() {
 	const [view, setView] = useState('Overview');
@@ -37,28 +73,30 @@ function WorkspaceInner() {
 	const [menu, setMenu] = useState(false);
 	const [detailId, setDetailId] = useState<string | null>(null);
 
-	const { containers, alerts, thresholdAlerts, dismissThresholdAlert, connected } = useLiveData();
+	const { containers, alerts, thresholdAlerts, connected, activeHostId, activeHostLabel } = useLiveData();
+	const { setActiveHostId, dismissThresholdAlert } = useLiveActions();
+
+	// Reset detail view when host changes
+	useEffect(() => { setDetailId(null); }, [activeHostId]);
 	const runningCount = containers.filter(c => c.State === 'running').length;
 	const alertCount = alerts.length + thresholdAlerts.length;
 
-	const openDetail = (id: string) => {
-		setDetailId(id);
-		setView('Containers');
-	};
-
+	const openDetail = (id: string) => { setDetailId(id); setView('Containers'); };
 	const closeDetail = () => setDetailId(null);
+
+	const logout = async () => {
+		await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout' }) });
+		window.location.reload();
+	};
 
 	async function exportData() {
 		if (!connected || !containers.length) { alert('No container data available to export.'); return; }
 		const headers = 'id,name,image,state,status,restarts,created';
 		const rows = containers.map(c => {
 			const name = c.Names?.[0]?.replace(/^\//, '') ?? c.Id.slice(0, 12);
-			return [c.Id.slice(0, 12), name, c.Image, c.State, c.Status, c.RestartCount ?? 0, c.Created]
-				.map(v => `"${String(v).replace(/"/g, '""')}"`)
-				.join(',');
+			return [c.Id.slice(0, 12), name, c.Image, c.State, c.Status, c.RestartCount ?? 0, c.Created].map(v => `"${String(v).replace(/"/g, '""')}"`).join(',');
 		});
-		const csv = [headers, ...rows].join('\n');
-		const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+		const url = URL.createObjectURL(new Blob([[headers, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' }));
 		const a = document.createElement('a'); a.href = url; a.download = 'harbor-containers.csv'; a.click();
 		URL.revokeObjectURL(url);
 	}
@@ -70,16 +108,16 @@ function WorkspaceInner() {
 					<span className="brand-mark"><Layers size={24} /></span>
 					harbor<span className="brand-dot">.</span>
 				</a>
+
+				<HostSwitcher />
+
 				<div className="nav-label">WORKSPACE</div>
 				<nav>
 					{navItems.map((item, i) => {
 						const Icon = icons[i];
 						return (
-							<button
-								className={view === item && !detailId ? 'active' : ''}
-								key={item}
-								onClick={() => { setView(item); setDetailId(null); setMenu(false); }}
-							>
+							<button className={view === item && !detailId ? 'active' : ''} key={item}
+								onClick={() => { setView(item); setDetailId(null); setMenu(false); }}>
 								<Icon size={18} />
 								{item}
 								{item === 'Containers' && runningCount > 0 && <span>{runningCount}</span>}
@@ -88,11 +126,13 @@ function WorkspaceInner() {
 						);
 					})}
 				</nav>
+
 				<div className="sidebar-bottom">
 					<button onClick={() => alert('Open Help')}><CircleHelp size={17} />Help & documentation <ArrowUpRight size={13} /></button>
+					<button onClick={logout}><LogOut size={17} />Sign out</button>
 					<div className="profile">
 						<span>JD</span>
-						<div><strong>Infrastructure team</strong><small>Live workspace</small></div>
+						<div><strong>Infrastructure team</strong><small>{activeHostLabel}</small></div>
 						<ChevronsUpDown size={14} />
 					</div>
 				</div>
@@ -101,84 +141,69 @@ function WorkspaceInner() {
 			<div className="main-shell">
 				<header className="topbar">
 					<div>
-						<button className="mobile-menu" aria-label="Toggle navigation" onClick={() => setMenu(!menu)}>
-							<Menu size={20} />
-						</button>
-						<span>Workspace</span>
-						<ChevronRight size={13} />
+						<button className="mobile-menu" aria-label="Toggle navigation" onClick={() => setMenu(!menu)}><Menu size={20} /></button>
+						<span>Workspace</span><ChevronRight size={13} />
 						<strong>{detailId ? 'Container detail' : view}</strong>
 					</div>
 					<div>
 						<button className="notification-button" aria-label="View alerts" onClick={() => { setView('Alerts'); setDetailId(null); }}>
-							<Bell size={18} />
-							{alertCount > 0 && <i />}
+							<Bell size={18} />{alertCount > 0 && <i />}
 						</button>
 					</div>
 				</header>
 
 				<main>
-					{/* Threshold alert banner */}
 					{thresholdAlerts.length > 0 && (
-						<div style={{ marginBottom: 12 }}>
+						<div style={{ marginBottom: 16 }}>
 							{thresholdAlerts.slice(0, 3).map(a => (
-								<div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#2a1a0e', border: '1px solid #c08a4e', borderRadius: 6, padding: '8px 14px', marginBottom: 6, fontSize: 13 }}>
-									<Bell size={14} color="#c08a4e" />
-									<span>
-										<strong>{a.containerName}</strong> — {a.metric.toUpperCase()} at <strong>{a.value}%</strong> (threshold: {a.threshold}%)
-									</span>
-									<span style={{ marginLeft: 'auto', color: '#84917f', fontSize: 11 }}>{new Date(a.time).toLocaleTimeString()}</span>
-									<button onClick={() => dismissThresholdAlert(a.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#84917f', padding: 2 }}>
-										<X size={14} />
-									</button>
+								<div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#fdf4ee', border: '1px solid #e8c4a0', borderRadius: 6, padding: '10px 16px', marginBottom: 8, fontSize: 12, color: '#5a3a20' }}>
+									<Bell size={14} color="#b06030" />
+									<span><strong>{a.containerName}</strong> — {a.metric.toUpperCase()} at <strong>{a.value}%</strong> (threshold: {a.threshold}%)</span>
+									<span style={{ marginLeft: 'auto', color: '#a08060', fontSize: 11 }}>{new Date(a.time).toLocaleTimeString()}</span>
+									<button onClick={() => dismissThresholdAlert(a.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#a08060', padding: 2 }}><X size={14} /></button>
 								</div>
 							))}
 						</div>
 					)}
 
 					{detailId ? (
-						<ContainerDetail containerId={detailId} onBack={closeDetail} />
+						<ContainerDetail containerId={detailId} onBack={closeDetail} hostId={activeHostId} />
 					) : (
 						<>
 							<div className="page-heading">
 								<div>
-									<div className="eyebrow">INFRASTRUCTURE MONITORING</div>
+									<div className="eyebrow">INFRASTRUCTURE MONITORING · {activeHostLabel}</div>
 									<h1>{view === 'Overview' ? 'Your infrastructure, at a glance.' : view}</h1>
 									<p>{view === 'Overview' ? 'Every container. Every host. One clear picture.' : `Explore ${view.toLowerCase()} across your infrastructure.`}</p>
 								</div>
-								{view !== 'Settings' && (
+								{!['Settings', 'Schedules', 'Disk'].includes(view) && (
 									<div className="heading-actions">
 										<button className="button" onClick={exportData}><Download size={15} /> Export</button>
 									</div>
 								)}
 							</div>
 
-							{view === 'Overview' ? (
-								<>
-									<SystemStatus />
-									<Metrics />
-									<History range={range} setRange={setRange} />
-									<ContainerTable onSelectContainer={openDetail} />
-									<Activity />
-								</>
-							) : view === 'Containers' ? (
-								<ContainerTable full onSelectContainer={openDetail} />
-							) : view === 'Stacks' ? (
-								<ComposeView onSelectContainer={openDetail} />
-							) : view === 'Hosts' ? (
-								<Activity mode="hosts" />
-							) : view === 'Alerts' ? (
-								<Activity mode="alerts" />
-							) : view === 'Settings' ? (
-								<ThresholdSettings />
-							) : (
-								<ResourceView key={view} view={view} />
-							)}
+							{view === 'Overview' ? (<><SystemStatus /><Metrics /><History range={range} setRange={setRange} /><ContainerTable onSelectContainer={openDetail} /><Activity /></>)
+								: view === 'Containers' ? <ContainerTable full onSelectContainer={openDetail} />
+								: view === 'Stacks' ? <ComposeView onSelectContainer={openDetail} />
+								: view === 'Hosts' ? (
+									<section className="panel">
+										<div className="panel-heading"><h2>Managed hosts</h2></div>
+										<HostManager />
+									</section>
+								)
+								: view === 'Disk' ? <DiskView hostId={activeHostId} />
+								: view === 'Schedules' ? <SchedulerView />
+								: view === 'Alerts' ? <Activity mode="alerts" />
+								: view === 'Settings' ? <ThresholdSettings />
+								: <ResourceView key={view} view={view} />
+							}
 						</>
 					)}
 
 					<footer>
 						<span><Layers size={13} />harbor · Infrastructure, understood.</span>
-						<span>Live workspace · 1s refresh</span>
+						<span>Live · {activeHostLabel} · 1s refresh</span>
 					</footer>
 				</main>
 			</div>

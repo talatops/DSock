@@ -3,7 +3,7 @@
  * Fetches every POLL_MS and distributes results via context.
  * All dashboard components read from here — no individual fetches.
  */
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 export const POLL_MS = 1_000;
 
@@ -90,6 +90,9 @@ export type LiveData = {
 	loading: boolean;
 	lastUpdated: number | null;
 	tick: number;
+	activeHostId: string;
+	activeHostLabel: string;
+	setActiveHostId: (id: string) => void;
 	dismissThresholdAlert: (id: string) => void;
 };
 
@@ -110,6 +113,9 @@ const defaultLiveData: LiveData = {
 	loading: true,
 	lastUpdated: null,
 	tick: 0,
+	activeHostId: 'local',
+	activeHostLabel: 'Local',
+	setActiveHostId: noop,
 	dismissThresholdAlert: noop,
 };
 
@@ -117,8 +123,22 @@ const defaultLiveData: LiveData = {
 
 const LiveDataContext = createContext<LiveData>(defaultLiveData);
 
+// Stable actions context — never changes reference, always callable
+type LiveActions = {
+	setActiveHostId: (id: string) => void;
+	dismissThresholdAlert: (id: string) => void;
+};
+const LiveActionsContext = createContext<LiveActions>({
+	setActiveHostId: noop,
+	dismissThresholdAlert: noop,
+});
+
 export function useLiveData(): LiveData {
 	return useContext(LiveDataContext);
+}
+
+export function useLiveActions(): LiveActions {
+	return useContext(LiveActionsContext);
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -133,41 +153,69 @@ const post = (url: string, body?: unknown): Promise<any> =>
 	}).then(r => r.json()).catch(() => null);
 
 type Thresholds = {
-	defaults: { cpu: number; memory: number };
-	containers: Record<string, { cpu?: number; memory?: number }>;
+	system: { cpuLoad: number; memoryUsed: number };
+	containers: { totalCpu: number; totalMemory: number };
 	webhookUrl?: string;
 	webhookType?: string;
+	smtp?: {
+		host: string; port: number; secure: boolean;
+		user: string; password: string; from: string; to: string;
+	};
 };
 
-function getThreshold(t: Thresholds, containerId: string, metric: 'cpu' | 'memory'): number {
-	return t.containers[containerId]?.[metric] ?? t.defaults[metric];
+function fireNotifications(t: Thresholds, alert: ThresholdAlert): void {
+	if (t.webhookUrl) {
+		fetch('/api/webhook-test', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ url: t.webhookUrl, type: t.webhookType ?? 'generic', containerName: alert.containerName, metric: alert.metric, value: alert.value, threshold: alert.threshold }),
+		}).catch(() => {});
+	}
+	if (t.smtp?.host && t.smtp?.to) {
+		fetch('/api/email-test', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ smtp: t.smtp, mode: 'send', containerName: alert.containerName, metric: alert.metric, value: alert.value, threshold: alert.threshold }),
+		}).catch(() => {});
+	}
 }
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function LiveDataProvider({ children }: { children: React.ReactNode }) {
 	const [data, setData] = useState<LiveData>(defaultLiveData);
-	const historyRef = useRef<HistoryPoint[]>([]);
+	const [activeHostId, setActiveHostIdState] = useState('local');
+	const historyRef = useRef<Map<string, HistoryPoint[]>>(new Map());
 	const tickRef = useRef(0);
-	// Track which container+metric combos are currently over threshold to avoid re-firing every second
 	const firingRef = useRef<Set<string>>(new Set());
-	const thresholdsRef = useRef<Thresholds>({ defaults: { cpu: 80, memory: 85 }, containers: {} });
+	const thresholdsRef = useRef<Thresholds>({
+		system: { cpuLoad: 80, memoryUsed: 85 },
+		containers: { totalCpu: 80, totalMemory: 85 },
+	});
 	const thresholdAlertsRef = useRef<ThresholdAlert[]>([]);
 
-	// Load thresholds once on mount, then every 30s
-	useEffect(() => {
-		const loadThresholds = () => {
-			fetch('/api/thresholds').then(r => r.json()).then(d => { thresholdsRef.current = d; }).catch(() => {});
-		};
-		loadThresholds();
-		const t = setInterval(loadThresholds, 30_000);
-		return () => clearInterval(t);
+	// Stable callbacks — defined with useCallback so references never change
+	const setActiveHostId = useCallback((id: string) => {
+		setActiveHostIdState(id);
+		firingRef.current = new Set();
 	}, []);
 
-	const dismissThresholdAlert = (id: string) => {
+	const dismissThresholdAlert = useCallback((id: string) => {
 		thresholdAlertsRef.current = thresholdAlertsRef.current.filter(a => a.id !== id);
 		setData(prev => ({ ...prev, thresholdAlerts: [...thresholdAlertsRef.current] }));
-	};
+	}, []);
+
+	// Stable actions object — referentially stable across renders
+	const actions = useMemo(() => ({ setActiveHostId, dismissThresholdAlert }), [setActiveHostId, dismissThresholdAlert]);
+
+	useEffect(() => {
+		const load = () => {
+			fetch('/api/thresholds').then(r => r.json()).then(d => { thresholdsRef.current = d; }).catch(() => {});
+		};
+		load();
+		const t = setInterval(load, 30_000);
+		return () => clearInterval(t);
+	}, []);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -176,99 +224,87 @@ export function LiveDataProvider({ children }: { children: React.ReactNode }) {
 		const poll = async () => {
 			if (cancelled) return;
 
-			const [sysData, containerData, metricsData, alertsData, volumesData, networksData, imagesData] =
-				await Promise.all([
-					post('/api/system'),
-					post('/api/containers', { all: true }),
-					post('/api/metrics'),
-					post('/api/docker-events'),
-					post('/api/volumes'),
-					post('/api/networks'),
-					post('/api/images'),
-				]);
+			// Single request returns all data for the active host
+			const result = await post('/api/host-data', { hostId: activeHostId }).catch(() => null);
+			if (cancelled || !result) {
+				timer = setTimeout(poll, POLL_MS);
+				return;
+			}
 
-			if (cancelled) return;
+			const snaps: ContainerMetricSnapshot[] = result.snapshots ?? [];
+			const totalCpu = snaps.reduce((s, c) => s + c.cpuPercent, 0);
+			const totalMem = snaps.reduce((s, c) => s + c.memoryMb, 0);
+			const totalLimit = snaps.reduce((s, c) => s + c.memoryLimitMb, 0);
+			const memPercent = totalLimit > 0 ? (totalMem / totalLimit) * 100 : 0;
 
-			// Accumulate history
-			if (metricsData?.connected && metricsData.snapshots?.length) {
-				const snaps: ContainerMetricSnapshot[] = metricsData.snapshots;
-				const totalCpu = snaps.reduce((s, c) => s + c.cpuPercent, 0);
-				const totalMem = snaps.reduce((s, c) => s + c.memoryMb, 0);
-				const totalLimit = snaps.reduce((s, c) => s + c.memoryLimitMb, 0);
-				const memPercent = totalLimit > 0 ? (totalMem / totalLimit) * 100 : 0;
-				historyRef.current = [
-					...historyRef.current,
-					{ time: Date.now(), cpu: Math.round(totalCpu * 10) / 10, memory: Math.round(memPercent * 10) / 10 },
-				].slice(-MAX_HISTORY);
+			// History per host
+			const hostHistory = historyRef.current.get(activeHostId) ?? [];
+			hostHistory.push({ time: Date.now(), cpu: Math.round(totalCpu * 10) / 10, memory: Math.round(memPercent * 10) / 10 });
+			if (hostHistory.length > MAX_HISTORY) hostHistory.shift();
+			historyRef.current.set(activeHostId, hostHistory);
 
-				// Threshold crossing detection
-				const t = thresholdsRef.current;
-				const nowFiring = new Set<string>();
+			// Threshold detection
+			const t = thresholdsRef.current;
+			const nowFiring = new Set<string>();
+			const sysData = result.system;
 
-				for (const snap of snaps) {
-					for (const metric of ['cpu', 'memory'] as const) {
-						const val = metric === 'cpu' ? snap.cpuPercent : (snap.memoryMb / (snap.memoryLimitMb || 1)) * 100;
-						const threshold = getThreshold(t, snap.id, metric);
-						const key = `${snap.id}:${metric}`;
-
-						if (val >= threshold) {
-							nowFiring.add(key);
-							// Only fire once per crossing (not every second)
-							if (!firingRef.current.has(key)) {
-								const alert: ThresholdAlert = {
-									id: `${key}:${Date.now()}`,
-									containerId: snap.id,
-									containerName: snap.name,
-									metric,
-									value: Math.round(val * 10) / 10,
-									threshold,
-									time: Date.now(),
-								};
-								thresholdAlertsRef.current = [alert, ...thresholdAlertsRef.current].slice(0, 50);
-
-								// Fire webhook (best-effort, non-blocking)
-								if (t.webhookUrl) {
-									fetch('/api/webhook-test', {
-										method: 'POST',
-										headers: { 'Content-Type': 'application/json' },
-										body: JSON.stringify({
-											url: t.webhookUrl,
-											type: t.webhookType ?? 'generic',
-											containerName: snap.name,
-											metric,
-											value: val,
-											threshold,
-										}),
-									}).catch(() => {});
-								}
-							}
+			if (sysData) {
+				const cpus = sysData.cpus ?? 1;
+				const loadPercent = ((sysData.loadavg?.[0] ?? 0) / cpus) * 100;
+				const memUsedPercent = sysData.totalMemoryMb > 0 ? ((sysData.totalMemoryMb - sysData.freeMemoryMb) / sysData.totalMemoryMb) * 100 : 0;
+				for (const check of [
+					{ key: 'system:cpu', label: 'Host system', metric: 'cpu' as const, val: loadPercent, threshold: t.system.cpuLoad },
+					{ key: 'system:memory', label: 'Host system', metric: 'memory' as const, val: memUsedPercent, threshold: t.system.memoryUsed },
+				]) {
+					if (check.val >= check.threshold) {
+						nowFiring.add(check.key);
+						if (!firingRef.current.has(check.key)) {
+							const alert: ThresholdAlert = { id: `${check.key}:${Date.now()}`, containerId: 'system', containerName: check.label, metric: check.metric, value: Math.round(check.val * 10) / 10, threshold: check.threshold, time: Date.now() };
+							thresholdAlertsRef.current = [alert, ...thresholdAlertsRef.current].slice(0, 50);
+							fireNotifications(t, alert);
 						}
 					}
 				}
-
-				firingRef.current = nowFiring;
 			}
+
+			for (const check of [
+				{ key: 'containers:cpu', label: 'Docker containers', metric: 'cpu' as const, val: totalCpu, threshold: t.containers.totalCpu },
+				{ key: 'containers:memory', label: 'Docker containers', metric: 'memory' as const, val: memPercent, threshold: t.containers.totalMemory },
+			]) {
+				if (check.val >= check.threshold) {
+					nowFiring.add(check.key);
+					if (!firingRef.current.has(check.key)) {
+						const alert: ThresholdAlert = { id: `${check.key}:${Date.now()}`, containerId: 'containers', containerName: check.label, metric: check.metric, value: Math.round(check.val * 10) / 10, threshold: check.threshold, time: Date.now() };
+						thresholdAlertsRef.current = [alert, ...thresholdAlertsRef.current].slice(0, 50);
+						fireNotifications(t, alert);
+					}
+				}
+			}
+			firingRef.current = nowFiring;
 
 			tickRef.current += 1;
 
 			setData({
-				connected: sysData?.docker?.connected ?? false,
+				connected: result.connected ?? false,
 				system: sysData ?? null,
 				counts: {
-					containers: containerData?.connected ? (containerData.containers?.length ?? 0) : null,
-					images: imagesData?.connected ? (imagesData.images?.length ?? 0) : null,
-					volumes: volumesData?.connected ? (volumesData.volumes?.Volumes?.length ?? 0) : null,
-					networks: networksData?.connected ? (networksData.networks?.length ?? 0) : null,
+					containers: result.containers?.length ?? null,
+					images: result.images?.length ?? null,
+					volumes: result.volumes?.Volumes?.length ?? null,
+					networks: result.networks?.length ?? null,
 				},
-				containers: containerData?.connected ? (containerData.containers ?? []) : [],
-				snapshots: metricsData?.connected ? (metricsData.snapshots ?? []) : [],
-				alerts: alertsData?.alerts ?? [],
-				alertsConnected: alertsData?.connected ?? false,
+				containers: result.containers ?? [],
+				snapshots: snaps,
+				alerts: result.alerts?.alerts ?? [],
+				alertsConnected: result.alerts?.connected ?? false,
 				thresholdAlerts: [...thresholdAlertsRef.current],
-				history: [...historyRef.current],
+				history: [...(historyRef.current.get(activeHostId) ?? [])],
 				loading: false,
 				lastUpdated: Date.now(),
 				tick: tickRef.current,
+				activeHostId,
+				activeHostLabel: result.hostLabel ?? activeHostId,
+				setActiveHostId,
 				dismissThresholdAlert,
 			});
 
@@ -277,7 +313,13 @@ export function LiveDataProvider({ children }: { children: React.ReactNode }) {
 
 		poll();
 		return () => { cancelled = true; clearTimeout(timer); };
-	}, []);
+	}, [activeHostId]);
 
-	return <LiveDataContext.Provider value={data}>{children}</LiveDataContext.Provider>;
+	return (
+		<LiveActionsContext.Provider value={actions}>
+			<LiveDataContext.Provider value={data}>
+				{children}
+			</LiveDataContext.Provider>
+		</LiveActionsContext.Provider>
+	);
 }

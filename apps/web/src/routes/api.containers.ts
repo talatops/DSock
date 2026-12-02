@@ -1,13 +1,15 @@
 import { json, readJsonBody, withApi } from '@/lib/api.server';
-import { listContainers } from '@/lib/docker.server';
+import { withDocker } from '@/lib/with-docker.server';
+import { listContainers } from '@/lib/docker-host.server';
 
-// public-route: lists Docker containers detected on the host (infrastructure metadata)
 export const action = withApi(async ({ request }) => {
-	const { all } = await readJsonBody<{ all?: boolean }>(request).catch(() => ({ all: true }));
-
+	const { all, hostId } = await readJsonBody<{ all?: boolean; hostId?: string }>(request)
+		.catch(() => ({ all: true, hostId: 'local' }));
 	try {
-		const containers = await listContainers(all ?? true);
-		return json({ connected: true, containers });
+		return await withDocker(hostId, async docker => {
+			const containers = await listContainers(docker, all ?? true);
+			return json({ connected: true, containers });
+		});
 	} catch (err) {
 		return json({ connected: false, error: err instanceof Error ? err.message : String(err), containers: [] });
 	}

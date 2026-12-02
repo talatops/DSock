@@ -20,6 +20,7 @@
 	],
 	"dependencies": {
 		"caniuse-lite": "^1.0.30001829",
-		"lodash": "^4.18.1"
+		"lodash": "^4.18.1",
+		"nodemailer": "^10.6.2"
 	}
 }

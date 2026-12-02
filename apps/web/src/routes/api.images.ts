@@ -1,11 +1,14 @@
-import { json, withApi } from '@/lib/api.server';
-import { listImages } from '@/lib/docker.server';
+import { json, readJsonBody, withApi } from '@/lib/api.server';
+import { withDocker } from '@/lib/with-docker.server';
+import { listImages } from '@/lib/docker-host.server';
 
-// public-route: lists Docker images detected on the host (infrastructure metadata)
-export const action = withApi(async () => {
+export const action = withApi(async ({ request }) => {
+	const { hostId } = await readJsonBody<{ hostId?: string }>(request).catch(() => ({ hostId: 'local' }));
 	try {
-		const images = await listImages();
-		return json({ connected: true, images });
+		return await withDocker(hostId, async docker => {
+			const images = await listImages(docker);
+			return json({ connected: true, images });
+		});
 	} catch (err) {
 		return json({ connected: false, error: err instanceof Error ? err.message : String(err), images: [] });
 	}

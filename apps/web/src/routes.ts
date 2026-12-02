@@ -4,7 +4,11 @@ export default [
 	index('routes/home.tsx'),
 	route('sitemap.xml', 'routes/sitemap.xml.ts'),
 	route('robots.txt', 'routes/robots.txt.ts'),
+	// auth
+	route('api/login', 'routes/api.login.ts'),
+	// health (public)
 	route('api/health', 'routes/api.health.ts'),
+	// system / docker (single host legacy — kept for backward compat)
 	route('api/system', 'routes/api.system.ts'),
 	route('api/containers', 'routes/api.containers.ts'),
 	route('api/container-action', 'routes/api.container-action.ts'),
@@ -16,8 +20,19 @@ export default [
 	route('api/docker-events', 'routes/api.docker-events.ts'),
 	route('api/metrics', 'routes/api.metrics.ts'),
 	route('api/stacks', 'routes/api.stacks.ts'),
+	// multi-host
+	route('api/hosts', 'routes/api.hosts.ts'),
+	route('api/host-data', 'routes/api.host-data.ts'),
+	// new features
+	route('api/disk', 'routes/api.disk.ts'),
+	route('api/schedules', 'routes/api.schedules.ts'),
+	route('api/resource-limits', 'routes/api.resource-limits.ts'),
+	// notifications
 	route('api/thresholds', 'routes/api.thresholds.ts'),
 	route('api/webhook-test', 'routes/api.webhook-test.ts'),
+	route('api/email-test', 'routes/api.email-test.ts'),
+	// streaming
 	route('api/logs-stream', 'routes/api.logs-stream.ts'),
+	// catch-all
 	route('api/*', 'routes/api.$.ts'),
 ] satisfies RouteConfig;

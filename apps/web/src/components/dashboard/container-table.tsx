@@ -1,7 +1,9 @@
 import { Search, Box, ChevronDown, Loader2, Play, Square, RotateCcw, Trash2, ExternalLink, AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { useLiveData, type LiveContainer } from './live-data';
+import { PaginationBar } from '@/components/ui/pagination-bar';
 
+const PAGE_SIZE = 10;
 function statusClass(state: string) {
 	if (state === 'running') return 'healthy';
 	if (state === 'exited' || state === 'dead') return 'stopped';
@@ -55,10 +57,11 @@ const post = (url: string, body?: unknown) =>
 	fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
 
 export function ContainerTable({ full = false, onSelectContainer }: { full?: boolean; onSelectContainer?: (id: string) => void }) {
-	const { containers, connected, loading, lastUpdated } = useLiveData();
+	const { containers, connected, loading, lastUpdated, activeHostId } = useLiveData();
 	const [query, setQuery] = useState('');
 	const [statusFilter, setStatusFilter] = useState('All statuses');
 	const [sortByRestarts, setSortByRestarts] = useState(false);
+	const [page, setPage] = useState(1);
 	const [confirm, setConfirm] = useState<{ action: Action; container: LiveContainer } | null>(null);
 	const [acting, setActing] = useState<Record<string, boolean>>({});
 	const [actionMsgs, setActionMsgs] = useState<Record<string, string>>({});
@@ -68,7 +71,7 @@ export function ContainerTable({ full = false, onSelectContainer }: { full?: boo
 		setActing(prev => ({ ...prev, [c.Id]: true }));
 		setActionMsgs(prev => ({ ...prev, [c.Id]: '' }));
 		try {
-			const res = await post('/api/container-action', { id: c.Id, action });
+			const res = await post('/api/container-action', { id: c.Id, action, hostId: activeHostId });
 			setActionMsgs(prev => ({ ...prev, [c.Id]: res.ok ? `${action} succeeded` : `Error: ${res.error}` }));
 		} catch {
 			setActionMsgs(prev => ({ ...prev, [c.Id]: 'Network error' }));
@@ -90,6 +93,8 @@ export function ContainerTable({ full = false, onSelectContainer }: { full?: boo
 			return matchQuery && matchStatus;
 		})
 		.sort((a, b) => sortByRestarts ? (b.RestartCount ?? 0) - (a.RestartCount ?? 0) : 0);
+
+	const paginated = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
 	const runningCount = containers.filter(c => c.State === 'running').length;
 	const stoppedCount = containers.filter(c => c.State === 'exited' || c.State === 'dead').length;
@@ -140,7 +145,7 @@ export function ContainerTable({ full = false, onSelectContainer }: { full?: boo
 					<input aria-label="Search containers" placeholder="Search containers..." value={query} onChange={e => setQuery(e.target.value)} />
 					<kbd>⌘ K</kbd>
 				</label>
-				<select aria-label="Container status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+				<select aria-label="Container status" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
 					{['All statuses', 'Running', 'Stopped', 'Other'].map(s => <option key={s}>{s}</option>)}
 				</select>
 			</div>
@@ -158,7 +163,7 @@ export function ContainerTable({ full = false, onSelectContainer }: { full?: boo
 						</tr>
 					</thead>
 					<tbody>
-						{rows.map(c => {
+					{paginated.map(c => {
 							const name = c.Names?.[0]?.replace(/^\//, '') ?? c.Id.slice(0, 12);
 							const isActing = acting[c.Id] ?? false;
 							const msg = actionMsgs[c.Id];
@@ -216,7 +221,7 @@ export function ContainerTable({ full = false, onSelectContainer }: { full?: boo
 				</table>
 				{rows.length === 0 && <p className="empty">No containers match your filters.</p>}
 			</div>
-
+			<PaginationBar page={page} total={rows.length} pageSize={PAGE_SIZE} onChange={setPage} />
 			<div className="table-footer">
 				Showing {rows.length} of {containers.length} containers
 				<span><i className="green-dot" /> Live · Docker connected</span>

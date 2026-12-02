@@ -1,27 +1,21 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw, Box, Loader2, Layers } from 'lucide-react';
+import { useLiveData } from './live-data';
+import { PaginationBar } from '@/components/ui/pagination-bar';
+
+const PAGE_SIZE = 5;
 
 type ContainerInfo = {
-	Id: string;
-	Names: string[];
-	Image: string;
-	State: string;
-	Status: string;
-	RestartCount?: number;
+	Id: string; Names: string[]; Image: string;
+	State: string; Status: string; RestartCount?: number;
 };
 
 type ComposeGroup = {
-	project: string;
-	containers: ContainerInfo[];
+	project: string; containers: ContainerInfo[];
 	health: 'healthy' | 'degraded' | 'stopped';
 };
 
-type StacksData = {
-	connected: boolean;
-	groups: ComposeGroup[];
-	standalone: ContainerInfo[];
-	error?: string;
-};
+type StacksData = { connected: boolean; groups: ComposeGroup[]; standalone: ContainerInfo[]; error?: string };
 
 const post = (url: string, body?: unknown) =>
 	fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
@@ -63,7 +57,7 @@ function MiniContainerTable({ containers, onSelect }: { containers: ContainerInf
 	);
 }
 
-function StackCard({ group, onSelect }: { group: ComposeGroup; onSelect: (id: string) => void }) {
+function StackCard({ group, onSelect, hostId }: { group: ComposeGroup; onSelect: (id: string) => void; hostId: string }) {
 	const [open, setOpen] = useState(true);
 	const [restarting, setRestarting] = useState(false);
 	const [msg, setMsg] = useState('');
@@ -73,7 +67,7 @@ function StackCard({ group, onSelect }: { group: ComposeGroup; onSelect: (id: st
 		setMsg('');
 		let errors = 0;
 		for (const c of group.containers) {
-			const res = await post('/api/container-action', { id: c.Id, action: 'restart' });
+			const res = await post('/api/container-action', { id: c.Id, action: 'restart', hostId });
 			if (!res.ok) errors++;
 		}
 		setMsg(errors === 0 ? 'Stack restarted.' : `${errors} container(s) failed to restart.`);
@@ -109,13 +103,15 @@ function StackCard({ group, onSelect }: { group: ComposeGroup; onSelect: (id: st
 }
 
 export function ComposeView({ onSelectContainer }: { onSelectContainer: (id: string) => void }) {
+	const { activeHostId } = useLiveData();
 	const [data, setData] = useState<StacksData | null>(null);
 	const [loading, setLoading] = useState(true);
+	const [page, setPage] = useState(1);
 
 	const load = async () => {
 		setLoading(true);
 		try {
-			const res = await post('/api/stacks');
+			const res = await post('/api/stacks', { hostId: activeHostId });
 			setData(res);
 		} catch {
 			setData({ connected: false, groups: [], standalone: [], error: 'Network error' });
@@ -124,7 +120,7 @@ export function ComposeView({ onSelectContainer }: { onSelectContainer: (id: str
 		}
 	};
 
-	useEffect(() => { load(); }, []);
+	useEffect(() => { load(); }, [activeHostId]);
 
 	if (loading) return (
 		<div style={{ padding: 32, display: 'flex', alignItems: 'center', gap: 10, color: '#84917f' }}>
@@ -149,8 +145,9 @@ export function ComposeView({ onSelectContainer }: { onSelectContainer: (id: str
 			</div>
 
 			{data.groups.map(g => (
-				<StackCard key={g.project} group={g} onSelect={onSelectContainer} />
+				<StackCard key={g.project} group={g} onSelect={onSelectContainer} hostId={activeHostId} />
 			))}
+			<PaginationBar page={page} total={data.groups.length} pageSize={PAGE_SIZE} onChange={setPage} />
 
 			{data.standalone.length > 0 && (
 				<section className="panel">
