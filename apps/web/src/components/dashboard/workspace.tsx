@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import {
-	Box, Server, Layers, HardDrive, Terminal, Bell,
+	Box, Server, Layers, HardDrive, Terminal as TerminalIcon, Bell,
 	LayoutDashboard, Settings, CircleHelp, ChevronsUpDown,
 	ArrowUpRight, Download, Menu, ChevronRight, X,
 	GitBranch, Clock, LogOut, Database,
@@ -17,12 +17,13 @@ import { ThresholdSettings } from '@/components/dashboard/threshold-settings';
 import { DiskView } from '@/components/dashboard/disk-view';
 import { SchedulerView } from '@/components/dashboard/scheduler-view';
 import { HostManager } from '@/components/dashboard/host-manager';
+import { ContainerTerminal } from '@/components/dashboard/terminal';
 import { LiveDataProvider, useLiveData, useLiveActions } from '@/components/dashboard/live-data';
 import { navItems } from '@/data/monitor';
 
 const icons = [
 	LayoutDashboard, Box, GitBranch, Server,
-	Layers, HardDrive, Terminal, Database,
+	Layers, HardDrive, TerminalIcon, Database,
 	Bell, Clock, Settings,
 ];
 
@@ -72,6 +73,7 @@ function WorkspaceInner() {
 	const [range, setRange] = useState('1h');
 	const [menu, setMenu] = useState(false);
 	const [detailId, setDetailId] = useState<string | null>(null);
+	const [terminal, setTerminal] = useState<{ containerId: string; containerName: string } | null>(null);
 
 	const { containers, alerts, thresholdAlerts, connected, activeHostId, activeHostLabel } = useLiveData();
 	const { setActiveHostId, dismissThresholdAlert } = useLiveActions();
@@ -83,6 +85,8 @@ function WorkspaceInner() {
 
 	const openDetail = (id: string) => { setDetailId(id); setView('Containers'); };
 	const closeDetail = () => setDetailId(null);
+	const openTerminal = (containerId: string, containerName: string) => setTerminal({ containerId, containerName });
+	const closeTerminal = () => setTerminal(null);
 
 	const logout = async () => {
 		await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout' }) });
@@ -167,7 +171,7 @@ function WorkspaceInner() {
 					)}
 
 					{detailId ? (
-						<ContainerDetail containerId={detailId} onBack={closeDetail} hostId={activeHostId} />
+						<ContainerDetail containerId={detailId} onBack={closeDetail} hostId={activeHostId} onOpenTerminal={openTerminal} />
 					) : (
 						<>
 							<div className="page-heading">
@@ -183,8 +187,8 @@ function WorkspaceInner() {
 								)}
 							</div>
 
-							{view === 'Overview' ? (<><SystemStatus /><Metrics /><History range={range} setRange={setRange} /><ContainerTable onSelectContainer={openDetail} /><Activity /></>)
-								: view === 'Containers' ? <ContainerTable full onSelectContainer={openDetail} />
+							{view === 'Overview' ? (<><SystemStatus /><Metrics /><History range={range} setRange={setRange} /><ContainerTable onSelectContainer={openDetail} onOpenTerminal={openTerminal} /><Activity /></>)
+								: view === 'Containers' ? <ContainerTable full onSelectContainer={openDetail} onOpenTerminal={openTerminal} />
 								: view === 'Stacks' ? <ComposeView onSelectContainer={openDetail} />
 								: view === 'Hosts' ? (
 									<section className="panel">
@@ -207,6 +211,16 @@ function WorkspaceInner() {
 					</footer>
 				</main>
 			</div>
+
+			{/* Terminal overlay */}
+			{terminal && (
+				<ContainerTerminal
+					containerId={terminal.containerId}
+					containerName={terminal.containerName}
+					hostId={activeHostId}
+					onClose={closeTerminal}
+				/>
+			)}
 		</div>
 	);
 }

@@ -1,4 +1,4 @@
-import { Search, Box, ChevronDown, Loader2, Play, Square, RotateCcw, Trash2, ExternalLink, AlertTriangle } from 'lucide-react';
+import { Search, Box, ChevronDown, Loader2, Play, Square, RotateCcw, Trash2, ExternalLink, AlertTriangle, Terminal } from 'lucide-react';
 import { useState } from 'react';
 import { useLiveData, type LiveContainer } from './live-data';
 import { PaginationBar } from '@/components/ui/pagination-bar';
@@ -56,7 +56,11 @@ function ConfirmDialog({ action, name, onConfirm, onCancel }: { action: Action; 
 const post = (url: string, body?: unknown) =>
 	fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
 
-export function ContainerTable({ full = false, onSelectContainer }: { full?: boolean; onSelectContainer?: (id: string) => void }) {
+export function ContainerTable({ full = false, onSelectContainer, onOpenTerminal }: {
+	full?: boolean;
+	onSelectContainer?: (id: string) => void;
+	onOpenTerminal?: (id: string, name: string) => void;
+}) {
 	const { containers, connected, loading, lastUpdated, activeHostId } = useLiveData();
 	const [query, setQuery] = useState('');
 	const [statusFilter, setStatusFilter] = useState('All statuses');
@@ -200,12 +204,21 @@ export function ContainerTable({ full = false, onSelectContainer }: { full?: boo
 											</div>
 										</td>
 										<td>
+										<div style={{ display: 'flex', gap: 4 }}>
 											{onSelectContainer && (
 												<button title="View details" aria-label={`Details for ${name}`} onClick={() => onSelectContainer(c.Id)}>
 													<ExternalLink size={13} />
 												</button>
 											)}
-										</td>
+											{onOpenTerminal && c.State === 'running' && (
+												<button title="Open terminal" aria-label={`Terminal for ${name}`}
+													style={{ color: '#4a9860' }}
+													onClick={() => onOpenTerminal(c.Id, name)}>
+													<Terminal size={13} />
+												</button>
+											)}
+										</div>
+									</td>
 									</tr>
 									{msg && (
 										<tr key={`${c.Id}-msg`}>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
 	ArrowLeft, Play, Square, RotateCcw, Trash2,
-	Loader2, Terminal, Network, HardDrive, Server, AlertTriangle,
+	Loader2, Terminal as TerminalIcon, Network, HardDrive, Server, AlertTriangle,
 } from 'lucide-react';
 
 type InspectData = {
@@ -97,7 +97,7 @@ function LiveLogViewer({ containerId, hostId }: { containerId: string; hostId: s
 	return (
 		<div style={{ padding: '16px 20px' }}>
 			<div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-				<Terminal size={15} color="#657362" />
+				<TerminalIcon size={15} color="#657362" />
 				<span style={{ fontSize: 12, fontWeight: 700, color: '#3e5035' }}>Live logs</span>
 				<span style={{ fontSize: 11, color: dotColor[status], marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5 }}>
 					<span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: dotColor[status] }} />
@@ -113,7 +113,12 @@ function LiveLogViewer({ containerId, hostId }: { containerId: string; hostId: s
 	);
 }
 
-export function ContainerDetail({ containerId, onBack, hostId }: { containerId: string; onBack: () => void; hostId: string }) {
+export function ContainerDetail({ containerId, onBack, hostId, onOpenTerminal }: {
+	containerId: string;
+	onBack: () => void;
+	hostId: string;
+	onOpenTerminal?: (id: string, name: string) => void;
+}) {
 	const [data, setData] = useState<InspectData | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState('');
@@ -199,6 +204,11 @@ export function ContainerDetail({ containerId, onBack, hostId }: { containerId: 
 						<button className="button danger" disabled={acting} onClick={() => setConfirm('remove')}>
 							<Trash2 size={13} /> Remove
 						</button>
+						{running && onOpenTerminal && (
+							<button className="button primary" onClick={() => onOpenTerminal(containerId, name)}>
+								<TerminalIcon size={13} /> Terminal
+							</button>
+						)}
 					</div>
 				</div>
 				{actionMsg && (

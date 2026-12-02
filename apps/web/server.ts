@@ -37,6 +37,7 @@ const PREBUNDLE_TIMEOUT_MS = 60 * 1000; // 60 seconds
 const SERVER_APP_RELOAD_DELAY_MS = 300;
 // Same check as `src/lib/realtime.server.ts`, which Node cannot import here (it resolves `@/` through Vite).
 const REALTIME_PATH = '/ws';
+const TERMINAL_PATH = '/terminal';
 const VITE_HMR_PROTOCOLS = new Set(['vite-hmr', 'vite-ping']);
 const REQUEST_URL_BASE = 'http://localhost';
 
@@ -61,7 +62,8 @@ let activeServerApp: ServerApp | undefined;
 
 const isRealtimeUpgrade = (request: IncomingMessage): boolean => {
 	try {
-		return new URL(request.url ?? '/', REQUEST_URL_BASE).pathname === REALTIME_PATH
+		return (new URL(request.url ?? '/', REQUEST_URL_BASE).pathname === REALTIME_PATH
+			|| new URL(request.url ?? '/', REQUEST_URL_BASE).pathname === TERMINAL_PATH)
 			&& !VITE_HMR_PROTOCOLS.has(request.headers['sec-websocket-protocol']?.toString() ?? '');
 	} catch {
 		return false;
@@ -207,17 +209,19 @@ const serveDevelopment = async () => {
 	app.use(sendServerAppErrorPage({ editorOrigins }));
 
 	httpServer.on('upgrade', async (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-		// Vite's HMR socket shares this server and must survive a broken server/app.ts.
-		if (!isRealtimeUpgrade(request)) {
+		// Allow both /ws (realtime) and /terminal (exec terminal)
+		if (!isRealtimeUpgrade(request) && !request.url?.startsWith('/terminal')) {
 			return;
 		}
 
 		try {
 			const serverApp = await loadDevelopmentServerApp(vite);
-
+			// Try terminal + realtime via unified handleUpgrade
+			if ((serverApp as any).handleUpgrade?.({ request, socket, head })) return;
+			// Fallback if handleUpgrade not available
 			serverApp.realtime.handleUpgrade({ request, socket, head });
 		} catch (error) {
-			console.error('[server] realtime upgrade failed', error);
+			console.error('[server] upgrade failed', error);
 			socket.destroy();
 		}
 	});
@@ -240,12 +244,14 @@ const serveProduction = async () => {
 
 	httpServer.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
 		try {
+			// Try terminal WebSocket first, then realtime
+			if ((serverApp as any).handleUpgrade?.({ request, socket, head })) return;
 			if (!serverApp.realtime.handleUpgrade({ request, socket, head })) {
 				socket.on('error', logSocketError);
 				socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
 			}
 		} catch (error) {
-			console.error('[server] realtime upgrade failed', error);
+			console.error('[server] upgrade failed', error);
 			socket.destroy();
 		}
 	});
