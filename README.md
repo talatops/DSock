@@ -640,46 +640,6 @@ All endpoints require a valid `harbor_session` cookie when `HARBOR_PASSWORD_HASH
 
 ---
 
-## Suggested features to implement
-
-The following capabilities would significantly extend Harbor without conflicting with the existing design:
-
-### High-value additions
-
-- **Real-time push (SSE or WebSocket for the main data bus)** — replace the 1 s polling loop in `LiveDataProvider` with a persistent SSE or WebSocket connection. This would eliminate the latency band and reduce server load on deployments with many hosts.
-- **Multi-host parallel overview** — the Overview currently shows one host at a time. A grid or table of all hosts at once — with their running/stopped counts and aggregate resource use — would let operators spot problems across the fleet at a glance.
-- **Container resource limits editor** — the `/api/resource-limits` route already exists. A UI panel to view and update CPU shares, CPU quotas, and memory limits for running containers would complete the feature.
-- **Docker image pull** — a form to pull a new image by name:tag on any configured host, with live progress streamed over SSE.
-- **Container creation wizard** — a guided form to `docker run` a new container: image, name, port bindings, volume mounts, environment variables, restart policy, network.
-
-### Observability
-
-- **Per-container metric history** — currently only fleet totals are charted. Recording and charting CPU/memory per container over time would let users correlate a spike with a specific workload.
-- **Container log search and download** — full-text search over historical logs (not just the last 200 lines), plus a button to download the full log file.
-- **Alerting on container state changes** — fire a webhook/email when a specific container stops unexpectedly (exit code ≠ 0), not just when aggregate thresholds are crossed.
-- **Health-check status display** — Docker health checks (`HEALTHCHECK` in Dockerfiles) already return a status and log; surfacing the last few health-check outputs in the detail panel would save a `docker inspect` trip.
-
-### Operations
-
-- **Compose file upload and deploy** — accept a `docker-compose.yml` upload and run `docker compose up -d` on the target host, with output streamed back.
-- **Image cleanup policy** — a rule-based cleaner (e.g. "delete images older than 30 days with no running containers") with a dry-run preview before execution.
-- **Scheduled image pulls** — extend the scheduler to also pull the latest image for a container before restarting it, enabling zero-config rolling updates.
-- **Volume browser** — list files inside a named volume (by temporarily attaching a lightweight container), allowing operators to inspect or delete specific files without shell access.
-
-### Authentication & multi-tenancy
-
-- **Multiple users** — the current auth model is single-password. Adding named user accounts with per-user permissions (read-only vs admin) would suit teams.
-- **OIDC / SSO** — integration with an identity provider (Authelia, Keycloak, GitHub OAuth) for organisations that already have centralised auth.
-- **API tokens** — static bearer tokens for scripting and CI pipelines, independent of the browser session cookie.
-
-### Infrastructure
-
-- **TLS termination built-in** — an option to load a certificate and serve on HTTPS directly, without a separate reverse proxy.
-- **Notifications on schedule execution** — the scheduler records `lastStatus` but does not send a webhook/email when a scheduled restart fails. Plumbing the notification stack into the scheduler would close that gap.
-- **Persistent metric storage** — currently the resource history lives only in the browser's React state and is lost on refresh. Storing data points server-side (e.g. SQLite) would enable persistent 7-day charts and cross-session comparisons.
-
----
-
 ## License
 
 This project does not currently include a license file. Add a `LICENSE` file to the repository root to declare the terms under which others may use, modify, and distribute the code.
